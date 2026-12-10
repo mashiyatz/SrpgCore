@@ -95,6 +95,8 @@ namespace SrpgCore.Verify
             HeightChecks();
             Console.WriteLine("[campaign]");
             CampaignChecks();
+            Console.WriteLine("[shared-armory]");
+            SharedArmoryChecks();
 
             Console.WriteLine($"-- {_passed} passed, {_failed} failed --");
             return _failed == 0 ? 0 : 1;
@@ -2504,6 +2506,55 @@ format: 1
             int seqA = svc.CombatRng.Next(100);
             var back = SaveSystem.Restore(svc.Chapter, snap, 555);
             Check(back.CombatRng.GetState() == afterSave && back.CombatRng.Next(100) == seqA, "save restores RNG sequence");
+        }
+
+        private static void SharedArmoryChecks()
+        {
+            const string baseMd = "# CH: Shared Test\n## META\nformat: 1\nobjective: o\nvictory: rout\ndefeat: all_dead\narmory: Shared/Armory.md\n## LEGEND\n.: plain\n## MAP\n.\n## ARMORY\niron-sword Iron_Sword sword E 9 90 0 5 1-1 40\n## UNITS\n0,0 h1 player mercenary 1 20 5 6 7 3 4 1 8 items:iron-sword\n";
+            const string sharedOk = "## ARMORY\n# shared comment allowed\nfire Fire anima E 5 90 0 4 1-2 40 magic\niron-axe Iron_Axe axe E 8 75 0 10 1-1 40\n";
+
+            var store = new Dictionary<string, string>(StringComparer.Ordinal) { ["Shared/Armory.md"] = sharedOk };
+            System.Func<string, string?> reader = key => store.TryGetValue(key, out string? txt) ? txt : null;
+
+            var merged = MarkdownChapterLoader.Load(baseMd.Replace("iron-sword Iron_Sword sword E 9 90 0 5 1-1 40\n## UNITS\n0,0 h1 player mercenary 1 20 5 6 7 3 4 1 8 items:iron-sword", "## UNITS\n0,0 h1 player mercenary 1 20 5 6 7 3 4 1 8 items:fire"), "ch.md", reader);
+            Check(merged.Ok && merged.Chapter != null && merged.Chapter.Armory.ContainsKey("fire") && merged.Warnings.Count == 0, "shared armory merges for unit items");
+            Check(merged.Ok && merged.Chapter != null && merged.Chapter.SharedArmoryRef == "Shared/Armory.md", "shared ref stored on chapter");
+
+            var dupChapter = "# CH: Dup\n## META\nformat: 1\nobjective: o\nvictory: rout\ndefeat: all_dead\narmory: Shared/Armory.md\n## LEGEND\n.: plain\n## MAP\n.\n## ARMORY\nfire Fire2 sword E 9 90 0 5 1-1 40\n## UNITS\n0,0 h1 player mercenary 1 20 5 6 7 3 4 1 8 items:fire\n";
+            var dupRes = MarkdownChapterLoader.Load(dupChapter, "dup.md", reader);
+            Check(dupRes.Ok && dupRes.Chapter != null && dupRes.Chapter.Armory["fire"].Might == 9, "duplicate key chapter wins");
+            Check(dupRes.Warnings.Count == 1 && dupRes.Warnings[0].Message.Contains("fire") && dupRes.Warnings[0].File == "dup.md", "duplicate key warns without error");
+            Check(dupRes.Errors.Count == 0, "duplicate override never errors");
+
+            var missing = MarkdownChapterLoader.Load(baseMd, "miss.md", (System.Func<string, string?>)(_ => null));
+            Check(!missing.Ok && missing.Chapter == null, "missing shared file fails");
+            Check(missing.Errors.Count == 1 && missing.Errors[0].File == "miss.md" && missing.Errors[0].Line == 7, "missing file error attributed to chapter META line");
+            Check(missing.Errors[0].ToString() == "miss.md:7: Cannot read shared armory 'Shared/Armory.md'.", "missing error uses file line message format");
+
+            var noResolver = MarkdownChapterLoader.Load(baseMd, "nores.md");
+            Check(!noResolver.Ok, "armory import without resolver fails");
+
+            var badAbs = MarkdownChapterLoader.Load(baseMd.Replace("Shared/Armory.md", "/abs/Armory.md"), "bad.md", reader);
+            Check(!badAbs.Ok, "absolute armory path rejected");
+            var badDot = MarkdownChapterLoader.Load(baseMd.Replace("Shared/Armory.md", "../evil.md"), "bad2.md", reader);
+            Check(!badDot.Ok, "parent traversal armory path rejected");
+            var badEmpty = MarkdownChapterLoader.Load(baseMd.Replace("armory: Shared/Armory.md", "armory: "), "bad3.md", reader);
+            Check(!badEmpty.Ok, "empty armory path rejected");
+
+            const string nestedShared = "## META\narmory: Other.md\n## ARMORY\niron-sword Iron_Sword sword E 5 90 0 5 1-1 40\n";
+            var nestedStore = new Dictionary<string, string>(StringComparer.Ordinal) { ["Shared/Armory.md"] = nestedShared };
+            var nested = MarkdownChapterLoader.Load(baseMd, "nest.md", key => nestedStore.TryGetValue(key, out string? t) ? t : null);
+            Check(!nested.Ok, "shared files cannot import one level enforced");
+
+            const string commentShared = "## ARMORY\n# just a comment\niron-sword Iron_Sword sword E 5 90 0 5 1-1 40\n";
+            var commentStore = new Dictionary<string, string>(StringComparer.Ordinal) { ["Shared/Armory.md"] = commentShared };
+            var commentRes = MarkdownChapterLoader.Load("# CH: C\n## META\nformat: 1\nobjective: o\nvictory: rout\ndefeat: all_dead\narmory: Shared/Armory.md\n## LEGEND\n.: plain\n## MAP\n.\n## UNITS\n0,0 h1 player mercenary 1 20 5 6 7 3 4 1 8 items:iron-sword\n", "c.md", key => commentStore.TryGetValue(key, out string? t) ? t : null);
+            Check(commentRes.Ok, "shared hash comments allowed");
+
+            const string noSection = "# just a comment\n";
+            var noSecStore = new Dictionary<string, string>(StringComparer.Ordinal) { ["Shared/Armory.md"] = noSection };
+            var noSec = MarkdownChapterLoader.Load(baseMd, "nosec.md", key => noSecStore.TryGetValue(key, out string? t) ? t : null);
+            Check(!noSec.Ok, "shared file without ARMORY rejected");
         }
 
         private static bool ContainsKey(Unit unit, string weaponKey)

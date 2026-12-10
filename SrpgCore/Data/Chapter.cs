@@ -220,6 +220,8 @@ namespace SrpgCore.Data
         public string MusicTrack { get; set; } = "";
         /// <summary>Presentation weather (host-interpreted), empty for clear. Loader admits rain|storm.</summary>
         public string Weather { get; set; } = "";
+        /// <summary>Relative META armory import path, empty when the chapter is self contained.</summary>
+        public string SharedArmoryRef { get; set; } = "";
 
         /// <summary>Reports authoring errors for editors to surface, empty when clean.</summary>
         /// <returns>One message per off-board tile, duplicate name, bad verb, or dangling tag.</returns>

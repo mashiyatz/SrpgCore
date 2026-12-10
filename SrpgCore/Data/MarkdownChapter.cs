@@ -39,6 +39,8 @@ namespace SrpgCore.Data
         public Chapter? Chapter { get; set; }
         /// <summary>Every file and line complaint, empty on a clean load.</summary>
         public List<ChapterParseError> Errors { get; } = new List<ChapterParseError>();
+        /// <summary>Non-failing notes such as shared armory overrides, empty when clean.</summary>
+        public List<ChapterParseError> Warnings { get; } = new List<ChapterParseError>();
         /// <summary>True when a chapter parsed with zero errors.</summary>
         public bool Ok => Errors.Count == 0 && Chapter != null;
     }
@@ -106,7 +108,7 @@ namespace SrpgCore.Data
         /// <param name="fileName">File name stamped onto every error.</param>
         /// <returns>Result carrying the chapter on success or every complaint on failure.</returns>
         public static ChapterParseResult Load(string text, string fileName) =>
-            Load(text, fileName, StandardTerrains.Create());
+            Load(text, fileName, StandardTerrains.Create(), null);
 
         /// <summary>Parses one markdown chapter file against a custom terrain base set.</summary>
         /// <param name="text">Full markdown file contents.</param>
@@ -115,7 +117,29 @@ namespace SrpgCore.Data
         /// <returns>Result carrying the chapter on success or every complaint on failure.</returns>
         public static ChapterParseResult Load(
             string text, string fileName,
-            IReadOnlyDictionary<string, TerrainType> baseTerrains)
+            IReadOnlyDictionary<string, TerrainType> baseTerrains) =>
+            Load(text, fileName, baseTerrains, null);
+
+        /// <summary>Parses one markdown chapter file and merges an optional shared armory import.</summary>
+        /// <param name="text">Full markdown file contents.</param>
+        /// <param name="fileName">File name stamped onto every error.</param>
+        /// <param name="readShared">Returns shared file text for a META armory path, null when missing.</param>
+        /// <returns>Result carrying the chapter on success or every complaint on failure.</returns>
+        public static ChapterParseResult Load(
+            string text, string fileName,
+            Func<string, string?>? readShared) =>
+            Load(text, fileName, StandardTerrains.Create(), readShared);
+
+        /// <summary>Parses one markdown chapter file with custom terrains and shared armory support.</summary>
+        /// <param name="text">Full markdown file contents.</param>
+        /// <param name="fileName">File name stamped onto every error.</param>
+        /// <param name="baseTerrains">Base terrain entries extended by TERRAINS rows.</param>
+        /// <param name="readShared">Returns shared file text for a META armory path, null when missing.</param>
+        /// <returns>Result carrying the chapter on success or every complaint on failure.</returns>
+        public static ChapterParseResult Load(
+            string text, string fileName,
+            IReadOnlyDictionary<string, TerrainType> baseTerrains,
+            Func<string, string?>? readShared)
         {
             var result = new ChapterParseResult();
             void Fail(int line, string message) =>
@@ -268,8 +292,58 @@ namespace SrpgCore.Data
             Board bounds = board ?? new Board(1, 1, "plain", terrainSet);
 
             // Armory first (units reference it, order-independent).
+            // Shared rows merge first when META armory points at a fragment.
+            if (chapter.SharedArmoryRef.Length > 0)
+            {
+                int armoryLine = 0;
+                foreach (var (k, v, ln) in meta)
+                    if (k == "armory") { armoryLine = ln; break; }
+                if (readShared == null)
+                {
+                    Fail(armoryLine, $"Cannot read shared armory '{chapter.SharedArmoryRef}'.");
+                    return result;
+                }
+                string? sharedText = null;
+                try { sharedText = readShared(chapter.SharedArmoryRef); }
+                catch (Exception ex)
+                {
+                    Fail(armoryLine, $"Cannot read shared armory '{chapter.SharedArmoryRef}' ({ex.Message}).");
+                    return result;
+                }
+                if (sharedText == null)
+                {
+                    Fail(armoryLine, $"Cannot read shared armory '{chapter.SharedArmoryRef}'.");
+                    return result;
+                }
+                string sharedLabel = chapter.SharedArmoryRef.Replace('\\', '/');
+                void FailShared(int line, string message) =>
+                    result.Errors.Add(new ChapterParseError(sharedLabel, line, message));
+                if (!TryParseSharedArmory(sharedText, chapter, FailShared))
+                {
+                    Fail(armoryLine, $"Shared armory '{chapter.SharedArmoryRef}' is invalid.");
+                    return result;
+                }
+                if (result.Errors.Count > 0) return result;
+            }
+            var sharedKeys = new HashSet<string>(chapter.Armory.Keys, StringComparer.Ordinal);
+            var warnedKeys = new HashSet<string>(StringComparer.Ordinal);
             foreach (var (cells, lineNo) in armory)
+            {
+                if (cells.Length > 0 && sharedKeys.Contains(cells[0]) && !warnedKeys.Contains(cells[0]))
+                {
+                    string key = cells[0];
+                    chapter.Armory.Remove(key);
+                    int beforeErrors = result.Errors.Count;
+                    ParseArmoryRow(chapter, cells, lineNo, Fail);
+                    if (result.Errors.Count == beforeErrors)
+                    {
+                        warnedKeys.Add(key);
+                        result.Warnings.Add(new ChapterParseError(fileName, lineNo, $"Weapon '{key}' overrides shared armory entry."));
+                    }
+                    continue;
+                }
                 ParseArmoryRow(chapter, cells, lineNo, Fail);
+            }
             var templateUnits = new Dictionary<string, Unit>();
             foreach (RawUnit raw in templates)
                 ParseUnitRow(chapter, templateUnits, chapter.UnitTemplates, raw, null, Fail);
@@ -359,12 +433,121 @@ namespace SrpgCore.Data
                             else fail(line, $"Bad view '{value}' (want iso or flat).");
                             break;
                         }
+                    case "armory":
+                        {
+                            if (chapter.SharedArmoryRef.Length > 0)
+                                fail(line, "Duplicate armory import.");
+                            else if (IsBadArmoryPath(value))
+                                fail(line, $"Bad armory path '{value}'.");
+                            else chapter.SharedArmoryRef = value.Trim();
+                            break;
+                        }
                     default: fail(line, $"Unknown META key '{key}'."); break;
                 }
             }
             if (!sawFormat) fail(0, "META is missing 'format: 1'.");
             foreach (string v in victories) AddObjective(chapter.Victory, v, meta, fail, "victory");
             foreach (string d in defeats) AddObjective(chapter.Defeat, d, meta, fail, "defeat");
+        }
+
+        private static bool IsBadArmoryPath(string value)
+        {
+            string path = (value ?? "").Trim();
+            if (path.Length == 0) return true;
+            if (path.IndexOf('\0') >= 0) return true;
+            if (path.IndexOf(':') >= 0) return true;
+            if (path.StartsWith("/", StringComparison.Ordinal) || path.StartsWith("\\", StringComparison.Ordinal)) return true;
+            try
+            {
+                if (System.IO.Path.IsPathRooted(path)) return true;
+            }
+            catch { return true; }
+            string[] parts = path.Split('/', '\\');
+            foreach (string part in parts)
+            {
+                if (part == "..") return true;
+                if (part.Trim().Length == 0) return true;
+            }
+            return false;
+        }
+
+        private static bool TryParseSharedArmory(string sharedText, Chapter chapter, Action<int, string> fail)
+        {
+            var lines = (sharedText ?? "").Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                int open = line.IndexOf("<!--", StringComparison.Ordinal);
+                while (open >= 0)
+                {
+                    int close = line.IndexOf("-->", open, StringComparison.Ordinal);
+                    if (close >= 0) { line = line.Substring(0, open) + line.Substring(close + 3); open = line.IndexOf("<!--", StringComparison.Ordinal); }
+                    else
+                    {
+                        line = line.Substring(0, open);
+                        for (int j = i + 1; j < lines.Length; j++)
+                        {
+                            int end = lines[j].IndexOf("-->", StringComparison.Ordinal);
+                            if (end >= 0) { lines[j] = lines[j].Substring(end + 3); break; }
+                            lines[j] = "";
+                        }
+                        break;
+                    }
+                }
+                lines[i] = line;
+            }
+            bool inArmory = false;
+            bool sawArmory = false;
+            bool inMeta = false;
+            for (int li = 0; li < lines.Length; li++)
+            {
+                int lineNo = li + 1;
+                string raw = lines[li].TrimEnd('\r');
+                string line = raw.Trim();
+                if (line.Length == 0) continue;
+                if (line.StartsWith("###", StringComparison.Ordinal))
+                {
+                    fail(lineNo, "Shared armory files support only an ARMORY section.");
+                    return false;
+                }
+                if (line.StartsWith("##", StringComparison.Ordinal))
+                {
+                    string name = line.Substring(2).Trim().ToUpperInvariant();
+                    inArmory = name == "ARMORY";
+                    inMeta = name == "META";
+                    if (inArmory) sawArmory = true;
+                    else if (name != "META")
+                    {
+                        fail(lineNo, "Shared armory files support only an ARMORY section.");
+                        return false;
+                    }
+                    continue;
+                }
+                if (line.StartsWith("#", StringComparison.Ordinal)) continue;
+                if (inMeta)
+                {
+                    int colon = line.IndexOf(':');
+                    if (colon >= 0)
+                    {
+                        string key = line.Substring(0, colon).Trim().ToLowerInvariant();
+                        if (key == "armory")
+                        {
+                            fail(lineNo, "Shared armory files cannot import another armory.");
+                            return false;
+                        }
+                    }
+                    continue;
+                }
+                if (!inArmory) continue;
+                string[] cells = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                ParseArmoryRow(chapter, cells, lineNo, fail);
+            }
+            if (!sawArmory)
+            {
+                fail(0, "Shared armory file has no ARMORY section.");
+                return false;
+            }
+            return true;
         }
 
         private static void AddObjective(List<ObjectiveSpec> list, string text,
