@@ -39,7 +39,7 @@ namespace SrpgCore.Data
         public Chapter? Chapter { get; set; }
         /// <summary>Every file and line complaint, empty on a clean load.</summary>
         public List<ChapterParseError> Errors { get; } = new List<ChapterParseError>();
-        /// <summary>Non-failing notes such as shared armory overrides, empty when clean.</summary>
+        /// <summary>Non-failing notes such as shared import overrides, empty when clean.</summary>
         public List<ChapterParseError> Warnings { get; } = new List<ChapterParseError>();
         /// <summary>True when a chapter parsed with zero errors.</summary>
         public bool Ok => Errors.Count == 0 && Chapter != null;
@@ -120,21 +120,21 @@ namespace SrpgCore.Data
             IReadOnlyDictionary<string, TerrainType> baseTerrains) =>
             Load(text, fileName, baseTerrains, null);
 
-        /// <summary>Parses one markdown chapter file and merges an optional shared armory import.</summary>
+        /// <summary>Parses one markdown chapter file and merges optional shared imports.</summary>
         /// <param name="text">Full markdown file contents.</param>
         /// <param name="fileName">File name stamped onto every error.</param>
-        /// <param name="readShared">Returns shared file text for a META armory path, null when missing.</param>
+        /// <param name="readShared">Returns shared file text for a META import path, null when missing.</param>
         /// <returns>Result carrying the chapter on success or every complaint on failure.</returns>
         public static ChapterParseResult Load(
             string text, string fileName,
             Func<string, string?>? readShared) =>
             Load(text, fileName, StandardTerrains.Create(), readShared);
 
-        /// <summary>Parses one markdown chapter file with custom terrains and shared armory support.</summary>
+        /// <summary>Parses one markdown chapter file with custom terrains and shared import support.</summary>
         /// <param name="text">Full markdown file contents.</param>
         /// <param name="fileName">File name stamped onto every error.</param>
         /// <param name="baseTerrains">Base terrain entries extended by TERRAINS rows.</param>
-        /// <param name="readShared">Returns shared file text for a META armory path, null when missing.</param>
+        /// <param name="readShared">Returns shared file text for a META import path, null when missing.</param>
         /// <returns>Result carrying the chapter on success or every complaint on failure.</returns>
         public static ChapterParseResult Load(
             string text, string fileName,
@@ -345,8 +345,58 @@ namespace SrpgCore.Data
                 ParseArmoryRow(chapter, cells, lineNo, Fail);
             }
             var templateUnits = new Dictionary<string, Unit>();
+            if (chapter.SharedTemplatesRef.Length > 0)
+            {
+                int templatesLine = 0;
+                foreach (var (k, v, ln) in meta)
+                    if (k == "templates") { templatesLine = ln; break; }
+                if (readShared == null)
+                {
+                    Fail(templatesLine, $"Cannot read shared templates '{chapter.SharedTemplatesRef}'.");
+                    return result;
+                }
+                string? sharedTemplatesText = null;
+                try { sharedTemplatesText = readShared(chapter.SharedTemplatesRef); }
+                catch (Exception ex)
+                {
+                    Fail(templatesLine, $"Cannot read shared templates '{chapter.SharedTemplatesRef}' ({ex.Message}).");
+                    return result;
+                }
+                if (sharedTemplatesText == null)
+                {
+                    Fail(templatesLine, $"Cannot read shared templates '{chapter.SharedTemplatesRef}'.");
+                    return result;
+                }
+                string sharedTemplatesLabel = chapter.SharedTemplatesRef.Replace('\\', '/');
+                void FailSharedTemplates(int line, string message) =>
+                    result.Errors.Add(new ChapterParseError(sharedTemplatesLabel, line, message));
+                if (!TryParseSharedTemplates(sharedTemplatesText, chapter, templateUnits, FailSharedTemplates))
+                {
+                    Fail(templatesLine, $"Shared templates '{chapter.SharedTemplatesRef}' is invalid.");
+                    return result;
+                }
+                if (result.Errors.Count > 0) return result;
+            }
+            var sharedTemplateKeys = new HashSet<string>(chapter.UnitTemplates.Keys, StringComparer.Ordinal);
+            var warnedTemplateKeys = new HashSet<string>(StringComparer.Ordinal);
             foreach (RawUnit raw in templates)
+            {
+                if (raw.Cells.Length > 0 && sharedTemplateKeys.Contains(raw.Cells[0]) && !warnedTemplateKeys.Contains(raw.Cells[0]))
+                {
+                    string key = raw.Cells[0];
+                    chapter.UnitTemplates.Remove(key);
+                    templateUnits.Remove(key);
+                    int beforeErrors = result.Errors.Count;
+                    ParseUnitRow(chapter, templateUnits, chapter.UnitTemplates, raw, null, Fail);
+                    if (result.Errors.Count == beforeErrors)
+                    {
+                        warnedTemplateKeys.Add(key);
+                        result.Warnings.Add(new ChapterParseError(fileName, raw.Line, $"Template '{key}' overrides shared templates entry."));
+                    }
+                    continue;
+                }
                 ParseUnitRow(chapter, templateUnits, chapter.UnitTemplates, raw, null, Fail);
+            }
             foreach (RawUnit raw in units)
                 ParseUnitRow(chapter, templateUnits, null, raw, chapter.Deployments, Fail);
             foreach (var (cells, lineNo) in regions)
@@ -437,9 +487,18 @@ namespace SrpgCore.Data
                         {
                             if (chapter.SharedArmoryRef.Length > 0)
                                 fail(line, "Duplicate armory import.");
-                            else if (IsBadArmoryPath(value))
+                            else if (IsBadSharedPath(value))
                                 fail(line, $"Bad armory path '{value}'.");
                             else chapter.SharedArmoryRef = value.Trim();
+                            break;
+                        }
+                    case "templates":
+                        {
+                            if (chapter.SharedTemplatesRef.Length > 0)
+                                fail(line, "Duplicate templates import.");
+                            else if (IsBadSharedPath(value))
+                                fail(line, $"Bad templates path '{value}'.");
+                            else chapter.SharedTemplatesRef = value.Trim();
                             break;
                         }
                     default: fail(line, $"Unknown META key '{key}'."); break;
@@ -450,7 +509,9 @@ namespace SrpgCore.Data
             foreach (string d in defeats) AddObjective(chapter.Defeat, d, meta, fail, "defeat");
         }
 
-        private static bool IsBadArmoryPath(string value)
+        private static bool IsBadArmoryPath(string value) => IsBadSharedPath(value);
+
+        private static bool IsBadSharedPath(string value)
         {
             string path = (value ?? "").Trim();
             if (path.Length == 0) return true;
@@ -535,6 +596,11 @@ namespace SrpgCore.Data
                             fail(lineNo, "Shared armory files cannot import another armory.");
                             return false;
                         }
+                        if (key == "templates")
+                        {
+                            fail(lineNo, "Shared armory files cannot import templates.");
+                            return false;
+                        }
                     }
                     continue;
                 }
@@ -547,6 +613,88 @@ namespace SrpgCore.Data
                 fail(0, "Shared armory file has no ARMORY section.");
                 return false;
             }
+            return true;
+        }
+
+        private static bool TryParseSharedTemplates(string sharedText, Chapter chapter, Dictionary<string, Unit> seen, Action<int, string> fail)
+        {
+            var lines = (sharedText ?? "").Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                int open = line.IndexOf("<!--", StringComparison.Ordinal);
+                while (open >= 0)
+                {
+                    int close = line.IndexOf("-->", open, StringComparison.Ordinal);
+                    if (close >= 0) { line = line.Substring(0, open) + line.Substring(close + 3); open = line.IndexOf("<!--", StringComparison.Ordinal); }
+                    else
+                    {
+                        line = line.Substring(0, open);
+                        for (int j = i + 1; j < lines.Length; j++)
+                        {
+                            int end = lines[j].IndexOf("-->", StringComparison.Ordinal);
+                            if (end >= 0) { lines[j] = lines[j].Substring(end + 3); break; }
+                            lines[j] = "";
+                        }
+                        break;
+                    }
+                }
+                lines[i] = line;
+            }
+            var raws = new List<RawUnit>();
+            bool inTemplates = false;
+            bool sawTemplates = false;
+            bool inMeta = false;
+            for (int li = 0; li < lines.Length; li++)
+            {
+                int lineNo = li + 1;
+                string raw = lines[li].TrimEnd('\r');
+                string line = raw.Trim();
+                if (line.Length == 0) continue;
+                if (line.StartsWith("###", StringComparison.Ordinal))
+                {
+                    fail(lineNo, "Shared templates files support only a TEMPLATES section.");
+                    return false;
+                }
+                if (line.StartsWith("##", StringComparison.Ordinal))
+                {
+                    string name = line.Substring(2).Trim().ToUpperInvariant();
+                    inTemplates = name == "TEMPLATES";
+                    inMeta = name == "META";
+                    if (inTemplates) sawTemplates = true;
+                    else if (name != "META")
+                    {
+                        fail(lineNo, "Shared templates files support only a TEMPLATES section.");
+                        return false;
+                    }
+                    continue;
+                }
+                if (line.StartsWith("#", StringComparison.Ordinal)) continue;
+                if (inMeta)
+                {
+                    int colon = line.IndexOf(':');
+                    if (colon >= 0)
+                    {
+                        string key = line.Substring(0, colon).Trim().ToLowerInvariant();
+                        if (key == "armory" || key == "templates")
+                        {
+                            fail(lineNo, "Shared templates files cannot import another file.");
+                            return false;
+                        }
+                    }
+                    continue;
+                }
+                if (!inTemplates) continue;
+                string[] cells = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                raws.Add(new RawUnit { Cells = cells, Line = lineNo });
+            }
+            if (!sawTemplates)
+            {
+                fail(0, "Shared templates file has no TEMPLATES section.");
+                return false;
+            }
+            foreach (RawUnit raw in raws)
+                ParseUnitRow(chapter, seen, chapter.UnitTemplates, raw, null, fail);
             return true;
         }
 

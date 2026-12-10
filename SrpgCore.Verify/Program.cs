@@ -97,6 +97,8 @@ namespace SrpgCore.Verify
             CampaignChecks();
             Console.WriteLine("[shared-armory]");
             SharedArmoryChecks();
+            Console.WriteLine("[shared-templates]");
+            SharedTemplatesChecks();
 
             Console.WriteLine($"-- {_passed} passed, {_failed} failed --");
             return _failed == 0 ? 0 : 1;
@@ -2555,6 +2557,64 @@ format: 1
             var noSecStore = new Dictionary<string, string>(StringComparer.Ordinal) { ["Shared/Armory.md"] = noSection };
             var noSec = MarkdownChapterLoader.Load(baseMd, "nosec.md", key => noSecStore.TryGetValue(key, out string? t) ? t : null);
             Check(!noSec.Ok, "shared file without ARMORY rejected");
+        }
+
+        private static void SharedTemplatesChecks()
+        {
+            const string baseMd = "# CH: Shared Templates Test\n## META\nformat: 1\nobjective: o\nvictory: rout\ndefeat: all_dead\ntemplates: Shared/Templates.md\n## LEGEND\n.: plain\n## MAP\n.\n## ARMORY\niron-sword Iron_Sword sword E 5 90 0 5 1-1 40\n## UNITS\n0,0 h1 player mercenary 1 20 5 6 7 3 4 1 8 items:iron-sword\n";
+            const string sharedOk = "## TEMPLATES\n# shared comment allowed\nbrigand enemy brigand 1 22 6 4 3 1 3 0 9 items:iron-sword\n";
+
+            var store = new Dictionary<string, string>(StringComparer.Ordinal) { ["Shared/Templates.md"] = sharedOk };
+            System.Func<string, string?> reader = key => store.TryGetValue(key, out string? txt) ? txt : null;
+
+            var merged = MarkdownChapterLoader.Load(baseMd, "ch.md", reader);
+            Check(merged.Ok && merged.Chapter != null && merged.Chapter.UnitTemplates.ContainsKey("brigand") && merged.Warnings.Count == 0, "shared templates merge for spawn_unit");
+            Check(merged.Ok && merged.Chapter != null && merged.Chapter.SharedTemplatesRef == "Shared/Templates.md", "shared templates ref stored on chapter");
+
+            var dupChapter = "# CH: Dup\n## META\nformat: 1\nobjective: o\nvictory: rout\ndefeat: all_dead\ntemplates: Shared/Templates.md\n## LEGEND\n.: plain\n## MAP\n.\n## ARMORY\niron-sword Iron_Sword sword E 5 90 0 5 1-1 40\n## TEMPLATES\nbrigand enemy brigand 1 30 6 4 3 1 3 0 9 items:iron-sword\n## UNITS\n0,0 h1 player mercenary 1 20 5 6 7 3 4 1 8 items:iron-sword\n";
+            var dupRes = MarkdownChapterLoader.Load(dupChapter, "dup.md", reader);
+            Check(dupRes.Ok && dupRes.Chapter != null && dupRes.Chapter.UnitTemplates["brigand"].Stats.MaxHP == 30, "duplicate template chapter wins");
+            Check(dupRes.Warnings.Count == 1 && dupRes.Warnings[0].Message.Contains("brigand") && dupRes.Warnings[0].File == "dup.md", "duplicate template warns without error");
+            Check(dupRes.Errors.Count == 0, "duplicate template override never errors");
+
+            var missing = MarkdownChapterLoader.Load(baseMd, "miss.md", (System.Func<string, string?>)(_ => null));
+            Check(!missing.Ok && missing.Chapter == null, "missing shared templates file fails");
+            Check(missing.Errors.Count == 1 && missing.Errors[0].File == "miss.md" && missing.Errors[0].Line == 7, "missing templates error attributed to chapter META line");
+            Check(missing.Errors[0].ToString() == "miss.md:7: Cannot read shared templates 'Shared/Templates.md'.", "missing templates error uses file line message format");
+
+            var noResolver = MarkdownChapterLoader.Load(baseMd, "nores.md");
+            Check(!noResolver.Ok, "templates import without resolver fails");
+
+            var badAbs = MarkdownChapterLoader.Load(baseMd.Replace("Shared/Templates.md", "/abs/Templates.md"), "bad.md", reader);
+            Check(!badAbs.Ok, "absolute templates path rejected");
+            var badDot = MarkdownChapterLoader.Load(baseMd.Replace("Shared/Templates.md", "../evil.md"), "bad2.md", reader);
+            Check(!badDot.Ok, "parent traversal templates path rejected");
+            var badEmpty = MarkdownChapterLoader.Load(baseMd.Replace("templates: Shared/Templates.md", "templates: "), "bad3.md", reader);
+            Check(!badEmpty.Ok, "empty templates path rejected");
+
+            const string nestedShared = "## META\ntemplates: Other.md\n## TEMPLATES\nbrigand enemy brigand 1 22 6 4 3 1 3 0 9 items:iron-sword\n";
+            var nestedStore = new Dictionary<string, string>(StringComparer.Ordinal) { ["Shared/Templates.md"] = nestedShared };
+            var nested = MarkdownChapterLoader.Load(baseMd, "nest.md", key => nestedStore.TryGetValue(key, out string? t) ? t : null);
+            Check(!nested.Ok, "shared templates files cannot import one level enforced");
+
+            const string commentShared = "## TEMPLATES\n# just a comment\nbrigand enemy brigand 1 22 6 4 3 1 3 0 9 items:iron-sword\n";
+            var commentStore = new Dictionary<string, string>(StringComparer.Ordinal) { ["Shared/Templates.md"] = commentShared };
+            var commentRes = MarkdownChapterLoader.Load("# CH: C\n## META\nformat: 1\nobjective: o\nvictory: rout\ndefeat: all_dead\ntemplates: Shared/Templates.md\n## LEGEND\n.: plain\n## MAP\n.\n## ARMORY\niron-sword Iron_Sword sword E 5 90 0 5 1-1 40\n## UNITS\n0,0 h1 player mercenary 1 20 5 6 7 3 4 1 8 items:iron-sword\n", "c.md", key => commentStore.TryGetValue(key, out string? t) ? t : null);
+            Check(commentRes.Ok, "shared templates hash comments allowed");
+
+            const string noSection = "# just a comment\n";
+            var noSecStore = new Dictionary<string, string>(StringComparer.Ordinal) { ["Shared/Templates.md"] = noSection };
+            var noSec = MarkdownChapterLoader.Load(baseMd, "nosec.md", key => noSecStore.TryGetValue(key, out string? t) ? t : null);
+            Check(!noSec.Ok, "shared templates file without TEMPLATES rejected");
+
+            const string bothOk = "# CH: Both\n## META\nformat: 1\nobjective: o\nvictory: rout\ndefeat: all_dead\narmory: Shared/Armory.md\ntemplates: Shared/Templates.md\n## LEGEND\n.: plain\n## MAP\n.\n## UNITS\n0,0 h1 player mercenary 1 20 5 6 7 3 4 1 8 items:iron-sword\n";
+            var bothStore = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["Shared/Armory.md"] = "## ARMORY\niron-sword Iron_Sword sword E 5 90 0 5 1-1 40\n",
+                ["Shared/Templates.md"] = "## TEMPLATES\nbrigand enemy brigand 1 22 6 4 3 1 3 0 9 items:iron-sword\n",
+            };
+            var both = MarkdownChapterLoader.Load(bothOk, "both.md", key => bothStore.TryGetValue(key, out string? t) ? t : null);
+            Check(both.Ok && both.Chapter != null && both.Chapter.Armory.ContainsKey("iron-sword") && both.Chapter.UnitTemplates.ContainsKey("brigand"), "armory and templates imports combine");
         }
 
         private static bool ContainsKey(Unit unit, string weaponKey)

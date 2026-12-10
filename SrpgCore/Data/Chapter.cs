@@ -222,6 +222,8 @@ namespace SrpgCore.Data
         public string Weather { get; set; } = "";
         /// <summary>Relative META armory import path, empty when the chapter is self contained.</summary>
         public string SharedArmoryRef { get; set; } = "";
+        /// <summary>Relative META templates import path, empty when the chapter is self contained.</summary>
+        public string SharedTemplatesRef { get; set; } = "";
 
         /// <summary>Reports authoring errors for editors to surface, empty when clean.</summary>
         /// <returns>One message per off-board tile, duplicate name, bad verb, or dangling tag.</returns>
