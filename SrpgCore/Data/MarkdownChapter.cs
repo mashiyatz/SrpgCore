@@ -903,7 +903,7 @@ namespace SrpgCore.Data
             if (lvl < 1) { fail(raw.Line, "Level must be >= 1."); return; }
 
             int move = 5, turn = 1, vision = 5, jump = 1;
-            string group = "", moveGroup = MovementGroups.Infantry, name = nid, spriteKey = "";
+            string group = "", moveGroup = MovementGroups.Infantry, name = nid, spriteKey = "", portraitKey = "";
             var items = new List<string>();
             var skills = new List<string>();
             Tactics.GrowthRates? growths = null;
@@ -931,6 +931,9 @@ namespace SrpgCore.Data
                     case "sprite":
                         if (v.Length == 0) { fail(raw.Line, "Bad sprite '' (want a sprite key)."); return; }
                         spriteKey = v;
+                        break;
+                    case "portrait":
+                        portraitKey = v;
                         break;
                     case "ai":
                         if (v.Equals("rush", StringComparison.OrdinalIgnoreCase) || v.Equals("hold", StringComparison.OrdinalIgnoreCase) || v.Equals("patrol", StringComparison.OrdinalIgnoreCase)) { }
@@ -983,6 +986,7 @@ namespace SrpgCore.Data
                 Jump = jump,
                 Vision = vision,
                 SpriteKey = spriteKey,
+                PortraitKey = portraitKey,
             };
             if (growths != null) unit.Growths = growths;
             foreach (string sk in skills) unit.Skills.Add(sk);

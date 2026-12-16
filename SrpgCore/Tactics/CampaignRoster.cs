@@ -170,7 +170,7 @@ namespace SrpgCore.Tactics
                 Level = s.Level, Experience = s.Experience,
                 CurrentHP = s.CurrentHP, MovePoints = s.MovePoints, Jump = s.Jump,
                 MovementGroup = s.MovementGroup, Vision = s.Vision,
-                CarryingNid = "", AiType = s.AiType, SpriteKey = s.SpriteKey ?? "",
+                CarryingNid = "", AiType = s.AiType, SpriteKey = s.SpriteKey ?? "", PortraitKey = s.PortraitKey ?? "",
                 PatrolA = s.PatrolA, PatrolB = s.PatrolB,
             };
             if (s.Growths != null)
@@ -193,7 +193,7 @@ namespace SrpgCore.Tactics
                 Level = u.Level, Experience = u.Experience, Stats = u.Stats.Clone(),
                 CurrentHP = u.CurrentHP, MovePoints = u.MovePoints, Jump = u.Jump,
                 MovementGroup = u.MovementGroup, Vision = u.Vision,
-                CarryingNid = u.CarryingNid, AiType = u.AiType, SpriteKey = u.SpriteKey,
+                CarryingNid = u.CarryingNid, AiType = u.AiType, SpriteKey = u.SpriteKey, PortraitKey = u.PortraitKey,
                 PatrolA = u.PatrolA, PatrolB = u.PatrolB,
             };
             if (u.Growths != null)
@@ -214,7 +214,7 @@ namespace SrpgCore.Tactics
                 Level = s.Level, Experience = s.Experience, Stats = s.Stats.Clone(),
                 CurrentHP = s.CurrentHP, MovePoints = s.MovePoints, Jump = s.Jump,
                 MovementGroup = s.MovementGroup, Vision = s.Vision,
-                CarryingNid = s.CarryingNid, AiType = s.AiType, SpriteKey = s.SpriteKey ?? "",
+                CarryingNid = s.CarryingNid, AiType = s.AiType, SpriteKey = s.SpriteKey ?? "", PortraitKey = s.PortraitKey ?? "",
                 PatrolA = s.PatrolA, PatrolB = s.PatrolB,
                 Growths = s.Growths == null ? null : new GrowthSnapshot { HP = s.Growths.HP, Power = s.Growths.Power, Skill = s.Growths.Skill, Speed = s.Growths.Speed, Luck = s.Growths.Luck, Defense = s.Growths.Defense, Resistance = s.Growths.Resistance },
             };

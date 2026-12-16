@@ -47,6 +47,9 @@ namespace SrpgCore.Data
         /// <summary>Per-unit art override key into the host pack sprite library ("" = class art).
         /// Display-only data like Name: rules never read it; hosts resolve it.</summary>
         public string SpriteKey { get; set; } = "";
+        /// <summary>Per-unit portrait override key into the host pack portrait library ("" = unit nid).
+        /// Display-only data like Name: rules never read it; hosts resolve it.</summary>
+        public string PortraitKey { get; set; } = "";
         /// <summary>Current level driving experience gain math.</summary>
         public int Level { get; set; }
         /// <summary>Accumulated experience toward the next level at 100.</summary>
@@ -116,6 +119,7 @@ namespace SrpgCore.Data
                 AiType = AiType,
                 PatrolA = PatrolA,
                 PatrolB = PatrolB,
+                PortraitKey = PortraitKey,
                 Growths = Growths?.Clone(),
             };
             foreach (InventoryEntry e in _inventory)

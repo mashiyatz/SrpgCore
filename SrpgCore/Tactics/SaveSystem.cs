@@ -42,6 +42,8 @@ namespace SrpgCore.Tactics
         public string CarryingNid = "";
         /// <summary>Per-unit art override key ("" = class art). Display-only; round-trips through saves.</summary>
         public string SpriteKey = "";
+        /// <summary>Per-unit portrait override key ("" = unit nid). Display-only; round-trips through saves.</summary>
+        public string PortraitKey = "";
         /// <summary>AI type (rush/hold) persisted across saves.</summary>
         public string AiType = "rush";
         /// <summary>Patrol waypoint A for patrol AI.</summary>
@@ -338,6 +340,7 @@ namespace SrpgCore.Tactics
                     Vision = p.Unit.Vision,
                     CarryingNid = p.Unit.CarryingNid,
                     SpriteKey = p.Unit.SpriteKey,
+                    PortraitKey = p.Unit.PortraitKey,
                     AiType = p.Unit.AiType,
                     PatrolA = p.Unit.PatrolA,
                     PatrolB = p.Unit.PatrolB,
@@ -371,6 +374,7 @@ namespace SrpgCore.Tactics
                     Vision = cu.Vision,
                     CarryingNid = cu.CarryingNid,
                     SpriteKey = cu.SpriteKey,
+                    PortraitKey = cu.PortraitKey,
                     AiType = cu.AiType,
                     PatrolA = cu.PatrolA,
                     PatrolB = cu.PatrolB,
@@ -420,6 +424,7 @@ namespace SrpgCore.Tactics
                     Vision = ps.Unit.Vision,
                     CarryingNid = ps.Unit.CarryingNid,
                     SpriteKey = ps.Unit.SpriteKey ?? "",
+                    PortraitKey = ps.Unit.PortraitKey ?? "",
                     AiType = ps.Unit.AiType,
                     PatrolA = ps.Unit.PatrolA,
                     PatrolB = ps.Unit.PatrolB,
@@ -448,6 +453,7 @@ namespace SrpgCore.Tactics
                     Vision = us.Vision,
                     CarryingNid = us.CarryingNid,
                     SpriteKey = us.SpriteKey ?? "",
+                    PortraitKey = us.PortraitKey ?? "",
                     AiType = us.AiType,
                     PatrolA = us.PatrolA,
                     PatrolB = us.PatrolB,
